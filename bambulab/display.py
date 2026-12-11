@@ -145,6 +145,77 @@ def _merge_extruders(state: dict[str, Any], print_data: dict[str, Any]) -> None:
         pass
 
 
+_H3C_NO_SOURCE = 0xFFFF
+
+
+def _hotend_source(snow: Any) -> dict[str, Any]:
+    """Decode an H3C hotend's ``snow`` (hi << 8 | lo) into AMS id and slot."""
+    try:
+        value = int(snow)
+    except (TypeError, ValueError):
+        return {"ams_id": None, "slot_id": None, "has_filament": False}
+    if value == _H3C_NO_SOURCE or value < 0 or value > _H3C_NO_SOURCE:
+        return {"ams_id": None, "slot_id": None, "has_filament": False}
+    hi, lo = value >> 8, value & 0xFF
+    if hi >= 247:
+        return {"ams_id": hi, "slot_id": 0, "has_filament": True}
+    if lo <= 8:
+        return {"ams_id": hi, "slot_id": lo, "has_filament": True}
+    return {"ams_id": None, "slot_id": None, "has_filament": False}
+
+
+def _is_h3c(state: dict[str, Any], nozzle_info: Any, model: Any) -> bool:
+    """H3C: the model says so, or the printer lists more than two hotends."""
+    if isinstance(model, str) and model.strip().upper() == "H3C":
+        return True
+    if isinstance(nozzle_info, list) and len(nozzle_info) > 2:
+        return True
+    return len(state.get("extruder_slots") or {}) > 2
+
+
+def _merge_hotends(state: dict[str, Any], print_data: dict[str, Any], model: Any = None) -> bool:
+    """H3C: one hotend per addr_id, each fed from its own source.
+
+    The printer keeps nine hotends in a rack and mounts one; the mounted one
+    has nozzle.info id 0 (src_id/tar_id name it as 16 + addr_id while the
+    change is settled).  tray_now is a raw tray number here, useless for
+    FilaMan, so it is dropped.  Returns True when the printer is an H3C and
+    this function handled its extruders.
+    """
+    device = print_data.get("device")
+    nozzle = device.get("nozzle") if isinstance(device, dict) else None
+    info = nozzle.get("info") if isinstance(nozzle, dict) else None
+    if not _is_h3c(state, info, model):
+        return False
+
+    ams = state.get("ams")
+    if isinstance(ams, dict) and "tray_now" in ams:
+        state["ams"] = {k: v for k, v in ams.items() if k != "tray_now"}
+    if not isinstance(nozzle, dict):
+        return True
+
+    slots = dict(state.get("extruder_slots") or {})
+    mounted = None
+    if isinstance(info, list):
+        for entry in info:
+            if not isinstance(entry, dict) or entry.get("addr_id") is None:
+                continue
+            slots[str(entry["addr_id"])] = _hotend_source(entry.get("snow"))
+            if entry.get("id") == 0:
+                mounted = entry["addr_id"]
+        state["extruder_slots"] = slots
+
+    if mounted is None:
+        src, tar = nozzle.get("src_id"), nozzle.get("tar_id")
+        if isinstance(src, int) and src == tar and 16 <= src <= 24:
+            mounted = src - 16
+    if mounted is not None:
+        state["active_extruder"] = mounted
+    elif isinstance(info, list) or "src_id" in nozzle or "tar_id" in nozzle:
+        state.pop("active_extruder", None)
+    return True
+
+
 def _apply_temperatures(state: dict[str, Any]) -> None:
     """Plain degrees where the printer sent them encoded.
 
@@ -234,7 +305,8 @@ class DisplayStateMixin:
         if isinstance(ams_section, dict):
             state["ams"] = _merge_ams(state.get("ams"), ams_section)
 
-        _merge_extruders(state, print_data)
+        if not _merge_hotends(state, print_data, getattr(self, "_printer_model", None)):
+            _merge_extruders(state, print_data)
         _apply_temperatures(state)
 
         external = _external_trays(print_data)
