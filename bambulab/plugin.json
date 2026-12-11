@@ -18,8 +18,8 @@
         "type": "string",
         "title": "Printer Model",
         "description": "Select your Bambu Lab printer model. Determines AMS data structure handling.",
-        "enum": ["P1S", "P1P", "X1C", "X1E", "A1", "A1_MINI", "H2C", "H2D", "H2S", "P2S"],
-        "enumNames": ["P1S", "P1P", "X1 Carbon", "X1E", "A1", "A1 Mini", "H2C", "H2D", "H2S", "P2S"],
+        "enum": ["P1S", "P1P", "X1C", "X1E", "A1", "A1_MINI", "H2C", "H2D", "H2S", "P2S", "H3C"],
+        "enumNames": ["P1S", "P1P", "X1 Carbon", "X1E", "A1", "A1 Mini", "H2C", "H2D", "H2S", "P2S", "H3C"],
         "default": "P1S",
         "x-i18n": {
           "de": {
@@ -35,7 +35,8 @@
               "H2C",
               "H2D",
               "H2S",
-              "P2S"
+              "P2S",
+              "H3C"
             ]
           },
           "fr": {
@@ -51,7 +52,8 @@
               "H2C",
               "H2D",
               "H2S",
-              "P2S"
+              "P2S",
+              "H3C"
             ]
           }
         }

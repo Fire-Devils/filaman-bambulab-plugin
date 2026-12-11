@@ -394,6 +394,13 @@ class Driver(
         sequence = str(next(_FILAMENT_SETTING_SEQUENCES))
         try:
             mqtt_ams_id, mqtt_tray_id = self._wire_tray_address(ams_id, tray_id)
+            h3c_slot_id = None
+            if self._printer_model == "H3C":
+                if mqtt_ams_id == 255:
+                    # External input v is addressed as ams_id=v, slot/tray 0.
+                    mqtt_ams_id, mqtt_tray_id, h3c_slot_id = mqtt_tray_id, 0, 0
+                else:
+                    h3c_slot_id = mqtt_tray_id
             settings = {
                 "command": "ams_filament_setting",
                 "sequence_id": sequence,
@@ -405,6 +412,8 @@ class Driver(
                 "nozzle_temp_max": filament_data.get("nozzle_temp_max", 230),
                 "tray_type": filament_data.get("material_type", "PLA"),
             }
+            if h3c_slot_id is not None:
+                settings["slot_id"] = h3c_slot_id
             if filament_data.get("setting_id"):
                 settings["setting_id"] = filament_data["setting_id"]
 

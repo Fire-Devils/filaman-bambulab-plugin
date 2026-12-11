@@ -15,7 +15,8 @@ from app.models.filament import Filament
 logger = logging.getLogger(__name__)
 
 _HEX_IDENTIFIER_RE = re.compile(r"^[0-9A-F]+$")
-_AMS_STATE_PRESENCE = {"0": False, "3": True, "8": False, "9": True, "10": False, "11": True}
+_AMS_STATE_PRESENCE = {"0": False, "3": True, "8": False, "9": True, "10": False, "11": True,
+                       "21": True, "27": True, "283": True, "160": False, "256": False}
 _TRAY_METADATA_DEFAULTS = {
     "tray_info_idx": "",
     "tray_type": "",
@@ -267,10 +268,11 @@ class SlotSupportMixin:
             return True
         return bool(unit_bits & (1 << bit))
 
-    @staticmethod
-    def _wire_tray_address(ams_id: int, tray_id: int) -> tuple[int, int]:
+    def _wire_tray_address(self, ams_id: int, tray_id: int) -> tuple[int, int]:
         if ams_id < 200:
             return ams_id, tray_id
+        if self._printer_model == "H3C":
+            return 255, tray_id  # H3C external inputs keep their real ids (247-255).
         if tray_id < 254:
             tray_id = 255 if tray_id == 1 else 254
         return 255, tray_id
@@ -279,6 +281,8 @@ class SlotSupportMixin:
         """Retain the reported external slot identity when only its address spelling changes."""
         if ams_id < 200:
             return ams_id, tray_id
+        if self._printer_model == "H3C":
+            return 255, tray_id
         wire_address = self._wire_tray_address(ams_id, tray_id)
         for slot in self._current_slots:
             address = self._parse_slot_index(slot["slot_index"])
@@ -293,7 +297,28 @@ class SlotSupportMixin:
             return ams_id * 4 + tray_id
         if 128 <= ams_id <= 135 and tray_id == 0:
             return 16 + ams_id - 128
+        if ams_id == 32 and 0 <= tray_id <= 8:
+            return 28 + tray_id  # AMS 3H (H3C) has nine trays from bit 28.
         return None
+
+    @staticmethod
+    def _zone_climate(unit: dict) -> tuple[Any, Any]:
+        """Highest humidity and temperature over the zones of a unit (AMS 3H)."""
+        def number(value: Any) -> float | None:
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
+        def peak(values: list[Any]) -> Any:
+            parsed = [(number(v), v) for v in values]
+            parsed = [(n, v) for n, v in parsed if n is not None]
+            return max(parsed, key=lambda item: item[0])[1] if parsed else None
+
+        zones = [z for z in unit.get("zone_info") or [] if isinstance(z, dict)]
+        humidity_raw = peak([z.get("humidity_raw") for z in zones])
+        humidity = humidity_raw if humidity_raw is not None else peak([z.get("humidity") for z in zones])
+        return humidity, peak([z.get("temp") for z in zones])
 
     def _ams_tray_presence_bit(self, ams_id: int, tray_id: int) -> bool | None:
         bit = self._ams_tray_bit_index(ams_id, tray_id)
@@ -344,11 +369,20 @@ class SlotSupportMixin:
             if not self._ams_unit_is_connected(ams_id, unit_bits):
                 continue
             old_unit = units.get(ams_id, {})
+            humidity = unit.get("humidity_raw", unit.get("humidity", old_unit.get("humidity")))
+            temp = unit.get("temp", old_unit.get("temp"))
+            if (
+                unit.get("zone_info")
+                and not any(k in unit for k in ("humidity", "humidity_raw", "temp"))
+            ):
+                zone_humidity, zone_temp = self._zone_climate(unit)
+                humidity = zone_humidity if zone_humidity is not None else humidity
+                temp = zone_temp if zone_temp is not None else temp
             units[ams_id] = {
                 **old_unit,
                 "ams_id": ams_id,
-                "humidity": unit.get("humidity_raw", unit.get("humidity", old_unit.get("humidity"))),
-                "temp": unit.get("temp", old_unit.get("temp")),
+                "humidity": humidity,
+                "temp": temp,
                 "serial": self._ams_serials.get(str(ams_id)),
                 "info": unit.get("info") or old_unit.get("info"),
             }
@@ -403,7 +437,9 @@ class SlotSupportMixin:
                     "serial": self._ams_serials.get(str(ams_id)), "info": None,
                 }
 
-            if ams_id >= 128:
+            if ams_id == 32:
+                slot_name = f"AMS 3H - Slot {tray_id + 1}"
+            elif ams_id >= 128:
                 slot_name = f"AMS HT {ams_id - 127} - Slot {tray_id + 1}"
             elif self._is_ams_lite:
                 slot_name = f"AMS Lite - Slot {tray_id + 1}"
@@ -525,14 +561,16 @@ class SlotSupportMixin:
                     tray_id = 254 + external_index
                 _, tray_id = self._live_tray_address(255, tray_id)
                 external_number = tray_id - 253 if tray_id >= 254 else external_index + 1
+                if self._printer_model == "H3C":
+                    slot_name = f"External {256 - tray_id}"
+                elif multiple_external:
+                    slot_name = f"External Tray {external_number}"
+                else:
+                    slot_name = "External Tray"
                 ext_slots.append(
                     {
                         "slot_index": f"255-{tray_id}",
-                        "slot_name": (
-                            f"External Tray {external_number}"
-                            if multiple_external
-                            else "External Tray"
-                        ),
+                        "slot_name": slot_name,
                         **{key: tray.get(key, default) for key, default in _TRAY_METADATA_DEFAULTS.items()},
                         "present": bool(tray.get("tray_type")),
                     }
