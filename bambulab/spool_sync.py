@@ -310,6 +310,49 @@ class SpoolSyncMixin:
         """Queue the location cleanup for an empty or replaced tray."""
         self._schedule_slot_location_update(slot_index, None)
 
+    async def _remember_tray_uuid_on_spool(self, slot_index: str, spool_id: int) -> None:
+        """Persist the slot's tray UUID on a manually assigned spool.
+
+        Stored in ``custom_fields.tag``, which ``_find_existing_bambu_spool``
+        already reads, so the spool is recognised the next time it is inserted.
+        ``external_id`` and ``rfid_uid`` are never touched, a different existing
+        tag is kept, and any failure only logs: the assignment must still succeed.
+        """
+        slot = next(
+            (s for s in self._current_slots if s.get("slot_index") == slot_index), None
+        )
+        tray_uuid = self._normalize_hex_identifier(
+            slot.get("tray_uuid") if slot else None, 32
+        )
+        if not tray_uuid:
+            return
+        try:
+            async with async_session_maker() as db:
+                spool = await db.get(Spool, spool_id)
+                if spool is None:
+                    return
+                custom_fields = dict(spool.custom_fields or {})
+                existing = custom_fields.get("tag")
+                if existing and self._normalize_hex_identifier(existing, 32) != tray_uuid:
+                    logger.info(
+                        "FilaMan spool %s already has custom field tag=%r; "
+                        "not overwriting it with Bambu tray_uuid=%s",
+                        spool_id, existing, tray_uuid,
+                    )
+                elif not existing:
+                    custom_fields["tag"] = tray_uuid
+                    spool.custom_fields = custom_fields
+                    flag_modified(spool, "custom_fields")
+                    await db.commit()
+                    logger.info(
+                        "Stored Bambu tray_uuid=%s on FilaMan spool %s", tray_uuid, spool_id
+                    )
+        except Exception as exc:
+            logger.warning(
+                "Could not store Bambu tray_uuid on FilaMan spool %s: %s", spool_id, exc
+            )
+        self._spool_ids_by_tray_uuid[tray_uuid] = spool_id
+
     def _schedule_slot_location_update(
         self, slot_index: str, spool_id: int | None
     ) -> None:

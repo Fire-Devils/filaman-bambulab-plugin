@@ -504,6 +504,7 @@ class Driver(
                 await self._sync_slot_location(slot_index, filaman_spool_id)
                 if self._slot_spool_ids.get(slot_index) != filaman_spool_id:
                     return
+                await self._remember_tray_uuid_on_spool(slot_index, filaman_spool_id)
                 self._emit_slots_with_spool_ids()
         self._send_filament_setting(*wire_address, filament_data)
 

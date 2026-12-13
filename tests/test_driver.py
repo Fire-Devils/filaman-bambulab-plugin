@@ -3356,6 +3356,89 @@ class AutoImportDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(match)
 
 
+class ManualAssignmentStoresTrayUuidTests(AutoImportDatabaseTests):
+    """Issue #22: a manual assignment teaches the plugin the slot's tray_uuid."""
+
+
+    async def _make_spool(self, **fields):
+        async with self.sessions() as db:
+            status_id = await db.scalar(
+                select(SpoolStatus.id).where(SpoolStatus.key == "opened")
+            )
+            spool = Spool(
+                filament_id=self.filament_id, status_id=status_id, **fields
+            )
+            db.add(spool)
+            await db.commit()
+            return spool.id
+
+    async def _reload(self, spool_id):
+        async with self.sessions() as db:
+            return await db.get(Spool, spool_id)
+
+    async def _assign(self, spool_id):
+        self.driver._update_spool_location = AsyncMock()
+        self.driver._send_filament_setting = Mock()
+        await self.driver.send_filament_to_tray(0, 0, {}, spool_id=spool_id)
+
+    async def test_assignment_writes_tag_and_lookup_finds_spool(self):
+        spool_id = await self._make_spool(
+            external_id="spoolman:7", rfid_uid="04AABBCCDDEE80",
+            custom_fields={"spoolman_id": 7},
+        )
+        await self._assign(spool_id)
+        spool = await self._reload(spool_id)
+        uuid = self.slot["tray_uuid"]
+        self.assertEqual(spool.custom_fields["tag"], uuid)
+        self.assertEqual(spool.custom_fields["spoolman_id"], 7)
+        self.assertEqual(spool.external_id, "spoolman:7")
+        self.assertEqual(spool.rfid_uid, "04AABBCCDDEE80")
+        self.assertEqual(self.driver._spool_ids_by_tray_uuid[uuid], spool_id)
+        async with self.sessions() as db:
+            found = await self.driver._find_existing_bambu_spool(
+                db, f"bambulab:{uuid}", uuid
+            )
+        self.assertEqual(found.id, spool_id)
+
+    async def test_read_only_assignment_also_writes(self):
+        self.driver._read_only = True
+        spool_id = await self._make_spool()
+        await self._assign(spool_id)
+        self.assertEqual(
+            (await self._reload(spool_id)).custom_fields["tag"],
+            self.slot["tray_uuid"],
+        )
+
+    async def test_no_valid_tray_uuid_means_no_write(self):
+        for value in ("", None, "0" * 32):
+            with self.subTest(value=value):
+                self.driver._current_slots = [{**self.slot, "tray_uuid": value}]
+                spool_id = await self._make_spool(custom_fields={"a": 1})
+                await self._assign(spool_id)
+                self.assertEqual((await self._reload(spool_id)).custom_fields, {"a": 1})
+                self.assertEqual(self.driver._spool_ids_by_tray_uuid, {})
+
+    async def test_different_existing_tag_is_kept(self):
+        spool_id = await self._make_spool(custom_fields={"tag": "SOMETHING-ELSE"})
+        await self._assign(spool_id)
+        self.assertEqual(
+            (await self._reload(spool_id)).custom_fields["tag"], "SOMETHING-ELSE"
+        )
+        self.assertEqual(self.driver._slot_spool_ids["0-0"], spool_id)
+
+    async def test_database_failure_does_not_break_assignment(self):
+        spool_id = await self._make_spool()
+
+        def broken():
+            raise RuntimeError("db down")
+
+        SPOOL_SYNC_MODULE.async_session_maker = broken
+        with self.assertLogs(SPOOL_SYNC_MODULE.logger, level="WARNING"):
+            await self._assign(spool_id)
+        self.assertEqual(self.driver._slot_spool_ids["0-0"], spool_id)
+        self.driver._send_filament_setting.assert_called_once()
+
+
 class PrinterNameTests(unittest.IsolatedAsyncioTestCase):
     """Slot location names are built from the printer's own name.
 
