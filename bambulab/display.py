@@ -145,6 +145,7 @@ def _merge_extruders(state: dict[str, Any], print_data: dict[str, Any]) -> None:
         pass
 
 
+TOOLCHANGER_MODELS = frozenset({"H3C", "P3C"})
 _H3C_NO_SOURCE = 0xFFFF
 
 
@@ -166,7 +167,7 @@ def _hotend_source(snow: Any) -> dict[str, Any]:
 
 def _is_h3c(state: dict[str, Any], nozzle_info: Any, model: Any) -> bool:
     """H3C: the model says so, or the printer lists more than two hotends."""
-    if isinstance(model, str) and model.strip().upper() == "H3C":
+    if isinstance(model, str) and model.strip().upper() in TOOLCHANGER_MODELS:
         return True
     if isinstance(nozzle_info, list) and len(nozzle_info) > 2:
         return True

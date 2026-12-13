@@ -21,7 +21,7 @@ from app.plugins.base import BaseDriver
 
 from .catalog import CatalogMixin
 from .catalog_enrichment import CatalogEnrichmentMixin
-from .display import DisplayStateMixin
+from .display import TOOLCHANGER_MODELS, DisplayStateMixin
 from .slots import SlotSupportMixin
 from .spool_sync import SpoolSyncMixin
 from .state import PendingSpool
@@ -395,7 +395,7 @@ class Driver(
         try:
             mqtt_ams_id, mqtt_tray_id = self._wire_tray_address(ams_id, tray_id)
             h3c_slot_id = None
-            if self._printer_model == "H3C":
+            if self._printer_model in TOOLCHANGER_MODELS:
                 if mqtt_ams_id == 255:
                     # External input v is addressed as ams_id=v, slot/tray 0.
                     mqtt_ams_id, mqtt_tray_id, h3c_slot_id = mqtt_tray_id, 0, 0

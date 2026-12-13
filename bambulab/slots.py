@@ -12,6 +12,8 @@ from typing import Any
 
 from app.models.filament import Filament
 
+from .display import TOOLCHANGER_MODELS
+
 logger = logging.getLogger(__name__)
 
 _HEX_IDENTIFIER_RE = re.compile(r"^[0-9A-F]+$")
@@ -264,6 +266,8 @@ class SlotSupportMixin:
             bit = ams_id
         elif 128 <= ams_id <= 135:
             bit = 4 + ams_id - 128
+        elif 32 <= ams_id <= 39:
+            bit = 13 + ams_id - 32  # AMS 3H / 3P (toolchangers)
         else:
             return True
         return bool(unit_bits & (1 << bit))
@@ -271,7 +275,7 @@ class SlotSupportMixin:
     def _wire_tray_address(self, ams_id: int, tray_id: int) -> tuple[int, int]:
         if ams_id < 200:
             return ams_id, tray_id
-        if self._printer_model == "H3C":
+        if self._printer_model in TOOLCHANGER_MODELS:
             return 255, tray_id  # H3C external inputs keep their real ids (247-255).
         if tray_id < 254:
             tray_id = 255 if tray_id == 1 else 254
@@ -281,7 +285,7 @@ class SlotSupportMixin:
         """Retain the reported external slot identity when only its address spelling changes."""
         if ams_id < 200:
             return ams_id, tray_id
-        if self._printer_model == "H3C":
+        if self._printer_model in TOOLCHANGER_MODELS:
             return 255, tray_id
         wire_address = self._wire_tray_address(ams_id, tray_id)
         for slot in self._current_slots:
@@ -297,8 +301,9 @@ class SlotSupportMixin:
             return ams_id * 4 + tray_id
         if 128 <= ams_id <= 135 and tray_id == 0:
             return 16 + ams_id - 128
-        if ams_id == 32 and 0 <= tray_id <= 8:
-            return 28 + tray_id  # AMS 3H (H3C) has nine trays from bit 28.
+        if 32 <= ams_id <= 39 and 0 <= tray_id <= 8:
+            # AMS 3H / 3P (toolchangers): nine tray bits per unit from bit 28.
+            return 28 + (ams_id - 32) * 9 + tray_id
         return None
 
     @staticmethod
@@ -437,8 +442,9 @@ class SlotSupportMixin:
                     "serial": self._ams_serials.get(str(ams_id)), "info": None,
                 }
 
-            if ams_id == 32:
-                slot_name = f"AMS 3H - Slot {tray_id + 1}"
+            if 32 <= ams_id <= 39:
+                model_name = "AMS 3P" if self._printer_model == "P3C" else "AMS 3H"
+                slot_name = f"{model_name} - Slot {tray_id + 1}"
             elif ams_id >= 128:
                 slot_name = f"AMS HT {ams_id - 127} - Slot {tray_id + 1}"
             elif self._is_ams_lite:
@@ -561,7 +567,7 @@ class SlotSupportMixin:
                     tray_id = 254 + external_index
                 _, tray_id = self._live_tray_address(255, tray_id)
                 external_number = tray_id - 253 if tray_id >= 254 else external_index + 1
-                if self._printer_model == "H3C":
+                if self._printer_model in TOOLCHANGER_MODELS:
                     slot_name = f"External {256 - tray_id}"
                 elif multiple_external:
                     slot_name = f"External Tray {external_number}"
