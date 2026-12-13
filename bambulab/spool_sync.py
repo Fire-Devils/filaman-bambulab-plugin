@@ -38,6 +38,8 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+HOME_LOCATION_KEY = "bambu_home_location_id"
+
 AUTO_IMPORT_RETRY_SECONDS = 60
 BAMBU_RFID_TAG_1_FIELD = "bambu_rfid_tag_1"
 BAMBU_RFID_TAG_2_FIELD = "bambu_rfid_tag_2"
@@ -797,17 +799,75 @@ class SpoolSyncMixin:
             return 0
         service = SpoolService(db)
         for spool in stale:
+            home_id = await self._pop_home_location(db, spool)
             await service.move_location(
                 spool,
-                None,
+                home_id,
                 datetime.now(timezone.utc),
                 source="driver",
                 note=f"No longer in {location_name}",
             )
             logger.info(
-                "Spool %s left location '%s'", spool.id, location_name
+                "Spool %s left location '%s'%s",
+                spool.id,
+                location_name,
+                f", restored location {home_id}" if home_id is not None else "",
             )
         return len(stale)
+
+    @staticmethod
+    def _is_managed_slot_location(location: Location | None) -> bool:
+        fields = location.custom_fields if location else None
+        return isinstance(fields, dict) and fields.get("managed_by") == "bambulab_plugin"
+
+    async def _pop_home_location(self, db, spool: Spool) -> int | None:
+        """Entfernt den gemerkten Heimat-Lagerort und gibt ihn zurück, falls er noch existiert."""
+        try:
+            fields = spool.custom_fields
+            if not isinstance(fields, dict) or HOME_LOCATION_KEY not in fields:
+                return None
+            fields = dict(fields)
+            home_id = fields.pop(HOME_LOCATION_KEY)
+            spool.custom_fields = fields
+            flag_modified(spool, "custom_fields")
+            if not isinstance(home_id, int) or isinstance(home_id, bool):
+                return None
+            home = await db.get(Location, home_id)
+            if home is None or self._is_managed_slot_location(home):
+                return None
+            return home.id
+        except Exception as exc:
+            logger.warning(
+                "Could not restore home location of spool %s: %s", spool.id, exc
+            )
+            return None
+
+    async def _remember_home_location(self, db, spool: Spool) -> None:
+        """Merkt den bisherigen Lagerort der Spule, bevor sie in einen Slot wandert.
+
+        Ein bereits gemerkter Wert bleibt bei Slot-zu-Slot-Wechseln erhalten; ein
+        veralteter Wert (Spule wurde zwischendurch manuell umgelagert) wird ersetzt.
+        """
+        try:
+            prev_id = spool.location_id
+            prev = await db.get(Location, prev_id) if prev_id is not None else None
+            fields = spool.custom_fields if isinstance(spool.custom_fields, dict) else {}
+            if prev is not None and self._is_managed_slot_location(prev):
+                return  # Slot-zu-Slot: bestehenden Wert behalten
+            if prev is None:
+                if HOME_LOCATION_KEY not in fields:
+                    return
+                fields = {k: v for k, v in fields.items() if k != HOME_LOCATION_KEY}
+            else:
+                if fields.get(HOME_LOCATION_KEY) == prev.id:
+                    return
+                fields = {**fields, HOME_LOCATION_KEY: prev.id}
+            spool.custom_fields = fields
+            flag_modified(spool, "custom_fields")
+        except Exception as exc:
+            logger.warning(
+                "Could not remember home location of spool %s: %s", spool.id, exc
+            )
 
     async def _release_slot_location(self, ams_id: int, tray_id: int) -> None:
         """Räumt den Lagerort eines Trays, aus dem die Spule gezogen wurde.
@@ -902,6 +962,8 @@ class SpoolSyncMixin:
                     )
                     await db.commit()
                     return
+
+                await self._remember_home_location(db, spool)
 
                 # SpoolService für konsistente Event-Generierung nutzen
                 await SpoolService(db).move_location(

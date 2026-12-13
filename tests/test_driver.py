@@ -3439,6 +3439,86 @@ class ManualAssignmentStoresTrayUuidTests(AutoImportDatabaseTests):
         self.driver._send_filament_setting.assert_called_once()
 
 
+class HomeLocationRestoreTests(ManualAssignmentStoresTrayUuidTests):
+    """Issue #23: the storage location survives a stay in the AMS."""
+
+    async def _loc(self, name):
+        async with self.sessions() as db:
+            loc = Location(name=name)
+            db.add(loc)
+            await db.commit()
+            return loc.id
+
+    async def _insert(self, spool_id, ams=0, tray=0):
+        await self.driver._update_spool_location(spool_id, ams, tray)
+
+    async def _remove(self, ams=0, tray=0):
+        await self.driver._release_slot_location(ams, tray)
+
+    async def test_insert_remove_restores_home(self):
+        shelf = await self._loc("Shelf A")
+        sid = await self._make_spool(location_id=shelf, custom_fields={"a": 1})
+        await self._insert(sid)
+        spool = await self._reload(sid)
+        self.assertNotEqual(spool.location_id, shelf)
+        self.assertEqual(spool.custom_fields["bambu_home_location_id"], shelf)
+        await self._remove()
+        spool = await self._reload(sid)
+        self.assertEqual(spool.location_id, shelf)
+        self.assertEqual(spool.custom_fields, {"a": 1})
+
+    async def test_slot_to_slot_keeps_home(self):
+        shelf = await self._loc("Shelf A")
+        sid = await self._make_spool(location_id=shelf)
+        await self._insert(sid, 0, 0)
+        await self._insert(sid, 0, 1)
+        self.assertEqual(
+            (await self._reload(sid)).custom_fields["bambu_home_location_id"], shelf
+        )
+        await self._remove(0, 1)
+        self.assertEqual((await self._reload(sid)).location_id, shelf)
+
+    async def test_no_previous_location_ends_none(self):
+        sid = await self._make_spool()
+        await self._insert(sid)
+        self.assertNotIn(
+            "bambu_home_location_id", (await self._reload(sid)).custom_fields or {}
+        )
+        await self._remove()
+        self.assertIsNone((await self._reload(sid)).location_id)
+
+    async def test_deleted_home_location_ends_none(self):
+        shelf = await self._loc("Shelf A")
+        sid = await self._make_spool(location_id=shelf)
+        await self._insert(sid)
+        async with self.sessions() as db:
+            await db.delete(await db.get(Location, shelf))
+            await db.commit()
+        await self._remove()
+        spool = await self._reload(sid)
+        self.assertIsNone(spool.location_id)
+        self.assertNotIn("bambu_home_location_id", spool.custom_fields)
+
+    async def test_manual_relocation_untouched(self):
+        shelf = await self._loc("Shelf A")
+        other = await self._loc("Box B")
+        sid = await self._make_spool(location_id=shelf)
+        await self._insert(sid)
+        async with self.sessions() as db:
+            spool = await db.get(Spool, sid)
+            spool.location_id = other
+            await db.commit()
+        await self._remove()
+        self.assertEqual((await self._reload(sid)).location_id, other)
+        # Stale key is replaced by the real previous location on next insert.
+        await self._insert(sid)
+        self.assertEqual(
+            (await self._reload(sid)).custom_fields["bambu_home_location_id"], other
+        )
+        await self._remove()
+        self.assertEqual((await self._reload(sid)).location_id, other)
+
+
 class PrinterNameTests(unittest.IsolatedAsyncioTestCase):
     """Slot location names are built from the printer's own name.
 
