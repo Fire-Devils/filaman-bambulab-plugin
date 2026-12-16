@@ -23,7 +23,7 @@ A FilaMan printer driver plugin that connects to Bambu Lab printers via MQTT, re
 
 ## Supported Printers
 
-P1S, P1P, X1 Carbon, X1E, A1, A1 Mini, H2C, H2D, H2S, P2S, H3C (the H3C display needs FilaMan 3.9.0 or newer), P3C (needs FilaMan 3.11.0 or newer)
+P1S, P1P, X1 Carbon, X1E, A1, A1 Mini, H2C, H2D, H2S, P2S, H3C (the H3C display needs FilaMan 3.9.0 or newer), P3C (needs FilaMan 3.11.0 or newer), X2D
 
 ## Installation
 
