@@ -1168,6 +1168,27 @@ class SlotProcessingTests(unittest.TestCase):
             "Test Printer - ext. Slot 2",
         )
 
+    def test_toolchanger_location_names(self):
+        driver, _ = make_driver()
+        driver._printer_name = "H3C"
+        driver._printer_model = "H3C"
+        name = driver._generate_slot_location_name
+        self.assertEqual(name(32, 0), "H3C - AMS 3H - Slot 1")
+        self.assertEqual(name(32, 8), "H3C - AMS 3H - Slot 9")
+        self.assertEqual(name(33, 0), "H3C - AMS 3H B - Slot 1")
+        self.assertEqual(name(255, 255), "H3C - ext. Slot 1")
+        self.assertEqual(name(255, 254), "H3C - ext. Slot 2")
+        self.assertEqual(name(255, 248), "H3C - ext. Slot 8")
+        self.assertEqual(name(255, 247), "H3C - ext. Slot 9")
+
+    def test_p3c_location_names(self):
+        driver, _ = make_driver()
+        driver._printer_name = "P3C"
+        driver._printer_model = "P3C"
+        name = driver._generate_slot_location_name
+        self.assertEqual(name(33, 2), "P3C - AMS 3P - Slot 3")
+        self.assertEqual(name(34, 0), "P3C - AMS 3P B - Slot 1")
+
     def test_processes_new_vir_slot_list_and_ams_ht_ids(self):
         driver, _ = make_driver(auto_import_spools=False)
         driver._process_slots(

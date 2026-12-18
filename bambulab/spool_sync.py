@@ -23,6 +23,7 @@ from app.models.spool import Spool, SpoolStatus
 from app.models.system_extra_field import SystemExtraField
 from app.services.spool_service import SpoolService
 
+from .display import TOOLCHANGER_MODELS
 from .catalog import ARTICLE_NUMBER_FIELD, _evict_expired
 
 try:  # Older FilaMan versions do not ship the refill-link service.
@@ -620,19 +621,36 @@ class SpoolSyncMixin:
 
         Format:
         - AMS Slots: "{Drucker Name} - AMS {A-D}{ams_id+1}"
-        - External Slots: "{Drucker Name} - ext. Slot {tray_id+1}"
+        - AMS HT: "{Drucker Name} - AMS HT {n} - Slot {tray_id+1}"
+        - AMS 3H/3P (Toolchanger, ams_id 32-39):
+          "{Drucker Name} - AMS 3H - Slot {tray_id+1}"; weitere Einheiten
+          bekommen einen Buchstaben ("AMS 3H B - Slot 1")
+        - External Slots: "{Drucker Name} - ext. Slot {n}"; Toolchanger
+          (H3C/P3C) zählen mit 256 - tray_id, andere Drucker 254 -> 1, 255 -> 2
 
         Beispiele:
         - "Bambu P1S - AMS A2" (ams_id=0, tray_id=1)
         - "Bambu X1C - ext. Slot 1" (ams_id=255, tray_id=0)
+        - "H3C - AMS 3H - Slot 9" (ams_id=32, tray_id=8)
+        - "H3C - ext. Slot 8" (ams_id=255, tray_id=248)
         """
         printer_name = self._printer_name or f"Printer {self.printer_id}"
+        toolchanger = self._printer_model in TOOLCHANGER_MODELS
 
-        if ams_id >= 200:  # Virtual/external slots use tray ids 254 and 255
-            external_slot = tray_id - 253 if tray_id >= 254 else tray_id + 1
+        if ams_id >= 200:  # Virtual/external slots
+            if toolchanger and tray_id >= 247:
+                external_slot = 256 - tray_id
+            else:
+                external_slot = tray_id - 253 if tray_id >= 254 else tray_id + 1
             return f"{printer_name} - ext. Slot {external_slot}"
         elif ams_id >= 128:  # AMS HT units are numbered from protocol id 128
             return f"{printer_name} - AMS HT {ams_id - 127} - Slot {tray_id + 1}"
+        elif 32 <= ams_id <= 39:  # AMS 3H / 3P on toolchangers
+            model_name = "AMS 3P" if self._printer_model == "P3C" else "AMS 3H"
+            first_unit = 33 if self._printer_model == "P3C" else 32
+            if ams_id > first_unit:
+                model_name += f" {chr(65 + ams_id - first_unit)}"
+            return f"{printer_name} - {model_name} - Slot {tray_id + 1}"
         else:
             # AMS slots: A1, B1, C1, D1, A2, B2, ... (tray_id 0-3)
             slot_label = chr(65 + tray_id)  # 65 = 'A' in ASCII
