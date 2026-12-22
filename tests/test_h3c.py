@@ -1,3 +1,4 @@
+import copy
 import json
 import unittest
 from pathlib import Path
@@ -47,6 +48,33 @@ class H3CSlotTests(unittest.TestCase):
         for v in range(247, 256):
             self.assertEqual(ext[f"255-{v}"]["slot_name"], f"External {256 - v}")
             self.assertEqual(ext[f"255-{v}"]["present"], v == 247)
+
+    def duplicate_message(self, loaded_first):
+        payload = copy.deepcopy(self.messages[0])
+        vir_slot = payload["print"]["vir_slot"]
+        loaded = {**vir_slot[0], "tray_uuid": "B6B281BEE25E459F85D899067B6FD60E"}
+        empty = {**loaded, "tray_type": "", "tray_uuid": "0" * 32}
+        vir_slot[:1] = [loaded, empty] if loaded_first else [empty, loaded]
+        return payload, loaded["tray_uuid"]
+
+    def test_duplicate_external_input_keeps_loaded_tray(self):
+        for loaded_first in (True, False):
+            with self.subTest(loaded_first=loaded_first):
+                self.driver, self.events = make_driver(printer_model="H3C")
+                payload, uuid = self.duplicate_message(loaded_first)
+                self.driver._process_slots(payload)
+                matches = [s for s in self.events[-1]["slots"] if s["slot_index"] == "255-247"]
+                self.assertEqual(len(matches), 1)
+                self.assertTrue(matches[0]["present"])
+                self.assertEqual(matches[0]["tray_uuid"], uuid)
+
+    def test_repeated_duplicate_keeps_spool_mapping(self):
+        payload, uuid = self.duplicate_message(loaded_first=True)
+        self.driver._spool_ids_by_tray_uuid[uuid] = 5
+        for _ in range(3):
+            self.driver._process_slots(copy.deepcopy(payload))
+            self.assertEqual(self.driver._slot_spool_ids.get("255-247"), 5)
+        self.assertEqual([e["event_type"] for e in self.events], ["slots_update"])
 
     def test_remove_and_insert(self):
         self.feed(2)

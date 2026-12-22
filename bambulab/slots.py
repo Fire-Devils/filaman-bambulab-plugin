@@ -558,7 +558,8 @@ class SlotSupportMixin:
             external_trays = [vt_tray]
 
         if external_trays is not None:
-            ext_slots = []
+            # One slot per index: an empty duplicate would undo the loaded tray's mapping.
+            ext_by_index: dict[str, tuple[tuple[bool, bool], dict[str, Any]]] = {}
             multiple_external = len(external_trays) > 1
             for external_index, tray in enumerate(external_trays):
                 try:
@@ -573,14 +574,20 @@ class SlotSupportMixin:
                     slot_name = f"External Tray {external_number}"
                 else:
                     slot_name = "External Tray"
-                ext_slots.append(
-                    {
-                        "slot_index": f"255-{tray_id}",
-                        "slot_name": slot_name,
-                        **{key: tray.get(key, default) for key, default in _TRAY_METADATA_DEFAULTS.items()},
-                        "present": bool(tray.get("tray_type")),
-                    }
+                slot = {
+                    "slot_index": f"255-{tray_id}",
+                    "slot_name": slot_name,
+                    **{key: tray.get(key, default) for key, default in _TRAY_METADATA_DEFAULTS.items()},
+                    "present": bool(tray.get("tray_type")),
+                }
+                rank = (
+                    slot["present"],
+                    slot["present"] and bool(self._normalize_hex_identifier(slot.get("tray_uuid"), 32)),
                 )
+                kept = ext_by_index.get(slot["slot_index"])
+                if kept is None or rank > kept[0]:
+                    ext_by_index[slot["slot_index"]] = (rank, slot)
+            ext_slots = [slot for _, slot in ext_by_index.values()]
         else:
             ext_slots = [dict(slot) for sid, slot in previous.items() if sid.startswith("255-")]
 
