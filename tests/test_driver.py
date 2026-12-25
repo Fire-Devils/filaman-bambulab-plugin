@@ -658,9 +658,11 @@ class SlotProcessingTests(unittest.TestCase):
         self.assertIsNone(slot["spool_id"])
         driver._schedule_slot_location_release.assert_called_once_with("0-0")
 
-    def test_p2s_shutdown_preserves_loaded_slots_but_real_zero_mask_releases_them(self):
+    def test_shutdown_preserves_loaded_slots_but_real_zero_mask_releases_them(self):
         for model, powered, releases in (
-            ("P2S", False, False), ("P2S", True, True), ("X1C", False, True),
+            (model, powered, powered is not False)
+            for model in ("P2S", "X2D", "X1C", "P1S", "A1", "H2D", "H3C", "P3C")
+            for powered in (False, True, None)
         ):
             with self.subTest(model=model, powered=powered):
                 driver, _ = make_driver(printer_model=model)
@@ -678,7 +680,30 @@ class SlotProcessingTests(unittest.TestCase):
                 self.assertEqual(slot["present"], not releases)
                 self.assertEqual(driver._schedule_slot_location_release.called, releases)
 
-    def test_p2s_shutdown_mask_only_reconciles_individually_confirmed_empty_trays(self):
+    def test_removing_the_last_spool_releases_it_while_the_ams_stays_attached(self):
+        for model in ("P2S", "X2D", "X1C", "H3C"):
+            with self.subTest(model=model):
+                driver, _ = make_driver(printer_model=model)
+                driver._schedule_slot_location_release = Mock()
+                driver._process_slots({"print": {"ams": {
+                    "ams_exist_bits": "1", "tray_exist_bits": "1", "power_on_flag": False,
+                    "ams": [{"id": "0", "tray": [{"id": "0", "tray_type": "PLA"}]}],
+                }}})
+                driver._slot_spool_ids["0-0"] = 17
+                # A power-off keeps the link, a later full report still clears it.
+                driver._process_slots({"print": {"ams": {
+                    "ams_exist_bits": "0", "tray_exist_bits": "0", "power_on_flag": False,
+                }}})
+                self.assertTrue(driver.health()["slots"][0]["present"])
+                driver._schedule_slot_location_release.assert_not_called()
+
+                driver._process_slots({"print": {"ams": {
+                    "ams_exist_bits": "1", "tray_exist_bits": "0", "power_on_flag": False,
+                }}})
+                self.assertFalse(driver.health()["slots"][0]["present"])
+                driver._schedule_slot_location_release.assert_called_once_with("0-0")
+
+    def test_shutdown_mask_only_reconciles_individually_confirmed_empty_trays(self):
         driver, events = make_driver(printer_model="P2S")
         released = []
         driver._schedule_slot_location_release = released.append

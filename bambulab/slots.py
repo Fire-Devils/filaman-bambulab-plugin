@@ -339,7 +339,7 @@ class SlotSupportMixin:
         present = self._ams_tray_presence_bit(ams_id, tray_id)
         return present if present is not None else self._ams_state_presence.get(f"{ams_id}-{tray_id}")
 
-    def _p2s_confirmed_empty_trays(
+    def _shutdown_confirmed_empty_trays(
         self, ams_data: list[dict]
     ) -> tuple[list[dict], int | None]:
         """Use only individual empty states in a shutdown-shaped packet."""
@@ -487,14 +487,18 @@ class SlotSupportMixin:
         ams_data = ams_section.get("ams") or []
         unit_bits = self._parse_ams_mask(ams_section.get("ams_exist_bits"))
         tray_bits = self._parse_ams_mask(ams_section.get("tray_exist_bits"))
+        # Printers report every tray as empty while powering off. Treating that
+        # as a removal would drop all assignments of spools without RFID. The
+        # flag alone can be false in normal use, but an AMS that is still
+        # attached means the last spool was really taken out.
         shutdown_delta = (
             tray_bits == 0
-            and self._printer_model == "P2S"
+            and not unit_bits
             and ams_section.get("power_on_flag") is False
         )
         if shutdown_delta:
             unit_bits = None
-            ams_data, tray_bits = self._p2s_confirmed_empty_trays(ams_data)
+            ams_data, tray_bits = self._shutdown_confirmed_empty_trays(ams_data)
 
         bits_changed = tray_bits is not None and tray_bits != self._tray_exist_bits
         if tray_bits is not None:
